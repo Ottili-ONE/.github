@@ -1,0 +1,79 @@
+# Reusable CI for non-Node repos (or Node repos that need extra tooling).
+# Runs one command, optionally after a tool setup. The command is the repo's own CI entry point.
+name: script-ci
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: JSON array or string for runs-on
+        type: string
+        required: false
+        default: '"ubuntu-latest"'
+      setup:
+        description: none, node or python-uv
+        type: string
+        required: false
+        default: none
+      node-version-file:
+        description: Used when setup is node
+        type: string
+        required: false
+        default: .nvmrc
+      python-version:
+        description: Used when setup is python-uv
+        type: string
+        required: false
+        default: "3.12"
+      command:
+        description: Shell command that is the CI entry point, e.g. "bash scripts/ci-check.sh"
+        type: string
+        required: true
+      working-directory:
+        description: Directory the command runs in
+        type: string
+        required: false
+        default: .
+      timeout-minutes:
+        description: Timeout
+        type: number
+        required: false
+        default: 20
+
+permissions:
+  contents: read
+
+concurrency:
+  group: script-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: check
+    runs-on: ${{ fromJSON(inputs.runner) }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        if: inputs.setup == 'node'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ${{ inputs.node-version-file }}
+
+      - name: Setup uv
+        if: inputs.setup == 'python-uv'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install Python
+        if: inputs.setup == 'python-uv'
+        run: uv python install ${{ inputs.python-version }}
+
+      - name: Run CI command
+        run: ${{ inputs.command }}

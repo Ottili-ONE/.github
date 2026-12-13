@@ -1,0 +1,116 @@
+# Reusable Node CI: install (cached) -> lint -> typecheck -> unit test -> build, optional e2e.
+# Every stage calls the package script of the same name only if it exists (`--if-present`).
+# Local parity: the repo's `ci:check` script runs the same chain in the same order.
+name: node-ci
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: JSON array or string for runs-on, e.g. '"ubuntu-latest"' or '["self-hosted","linux","x64","ottili-ci"]'
+        type: string
+        required: false
+        default: '"ubuntu-latest"'
+      package-manager:
+        description: pnpm or npm
+        type: string
+        required: false
+        default: pnpm
+      node-version-file:
+        description: File that pins the Node version (.nvmrc or package.json)
+        type: string
+        required: false
+        default: .nvmrc
+      working-directory:
+        description: Directory containing package.json
+        type: string
+        required: false
+        default: .
+      timeout-minutes:
+        description: Timeout for the main job
+        type: number
+        required: false
+        default: 20
+      run-e2e:
+        description: Run the ci:e2e script in a separate job (only if the script exists)
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: node-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: check
+    runs-on: ${{ fromJSON(inputs.runner) }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        if: inputs.package-manager == 'pnpm'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ${{ inputs.node-version-file }}
+          cache: ${{ inputs.package-manager }}
+          cache-dependency-path: ${{ inputs.working-directory }}/**/${{ inputs.package-manager == 'pnpm' && 'pnpm-lock.yaml' || 'package-lock.json' }}
+
+      - name: Install (frozen lockfile)
+        run: ${{ inputs.package-manager == 'pnpm' && 'pnpm install --frozen-lockfile' || 'npm ci' }}
+
+      - name: Lint
+        run: ${{ inputs.package-manager }} run --if-present ci:lint
+
+      - name: Typecheck
+        run: ${{ inputs.package-manager }} run --if-present ci:typecheck
+
+      - name: Unit test
+        run: ${{ inputs.package-manager }} run --if-present ci:test
+
+      - name: Build
+        run: ${{ inputs.package-manager }} run --if-present ci:build
+
+  e2e:
+    name: e2e
+    if: inputs.run-e2e
+    runs-on: ${{ fromJSON(inputs.runner) }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        if: inputs.package-manager == 'pnpm'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ${{ inputs.node-version-file }}
+          cache: ${{ inputs.package-manager }}
+          cache-dependency-path: ${{ inputs.working-directory }}/**/${{ inputs.package-manager == 'pnpm' && 'pnpm-lock.yaml' || 'package-lock.json' }}
+
+      - name: Install (frozen lockfile)
+        run: ${{ inputs.package-manager == 'pnpm' && 'pnpm install --frozen-lockfile' || 'npm ci' }}
+
+      - name: E2E
+        run: ${{ inputs.package-manager }} run --if-present ci:e2e
